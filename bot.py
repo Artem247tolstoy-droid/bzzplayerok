@@ -21,6 +21,10 @@ def db():
     return conn
 
 
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def init_db():
     with db() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS stock (
@@ -37,29 +41,33 @@ def init_db():
             event TEXT NOT NULL, created_at TEXT NOT NULL)""")
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def admin_only(fn):
     @wraps(fn)
     async def wrapped(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user
         if not user or user.id not in ADMIN_IDS:
             if update.message:
-                await update.message.reply_text("доступ закрыт.")
+                await update.message.reply_text("Доступ закрыт.")
             return
         return await fn(update, context)
     return wrapped
+
+
+def split_args(message_text, count):
+    raw = message_text.split(maxsplit=1)
+    if len(raw) < 2:
+        return None
+    parts = [p.strip() for p in raw[1].split("|")]
+    return parts if len(parts) == count and all(parts) else None
 
 
 @admin_only
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [["/stock", "/sales"], ["/status", "/help"]]
     await update.message.reply_text(
-        "bzzplayerok: панель учёта заказов и остатков.\n"
-        "Бот не входит в Playerok и не хранит пароли, cookies или коды доступа. "
-        "Заказы вносятся после проверки в кабинете продавца.",
+        "bzzplayerok — панель учёта заказов и остатков.\n"
+        "Заказы и оплаты отмечаются вручную после проверки в Playerok. "
+        "Не добавляй сюда пароли, cookies, recovery-коды или 2FA-коды.",
         reply_markup=ReplyKeyboardMarkup(keyboard, resize_keyboard=True))
 
 
@@ -70,19 +78,12 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/add SKU | название | количество — добавить остаток\n"
         "/stock — остатки\n"
         "/order ID | SKU | количество — записать заказ\n"
-        "/paid ID — отметить оплату после ручной проверки\n"
-        "/complete ID — закрыть заказ\n"
+        "/paid ID — отметить проверенную оплату и списать остаток\n"
+        "/complete ID — закрыть оплаченный заказ\n"
         "/cancel ID — отменить заказ\n"
-        "/sales — последние заказы\n/status — сводка\n"
-        "Пример: /add KEY1 | игровой ключ | 10")
-
-
-def split_args(message_text, count):
-    raw = message_text.split(maxsplit=1)
-    if len(raw) < 2:
-        return None
-    parts = [p.strip() for p in raw[1].split("|")]
-    return parts if len(parts) == count and all(parts) else None
+        "/sales — последние заказы\n"
+        "/status — сводка\n"
+        "Пример: /add ITEM1 | цифровой товар | 10")
 
 
 @admin_only
@@ -148,7 +149,7 @@ async def new_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except sqlite3.IntegrityError:
             await update.message.reply_text("Такой ID заказа уже есть.")
             return
-    await update.message.reply_text(f"Заказ {order_id} записан. Статус: new. Остаток пока не списан.")
+    await update.message.reply_text(f"Заказ {order_id} записан. Статус: new.")
 
 
 async def set_status(update: Update, context: ContextTypes.DEFAULT_TYPE, target: str):
@@ -199,7 +200,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @admin_only
 async def sales(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with db() as c:
-        rows = c.execute("SELECT order_id,sku,quantity,status,created_at FROM orders ORDER BY created_at DESC LIMIT 15").fetchall()
+        rows = c.execute("SELECT order_id,sku,quantity,status FROM orders ORDER BY created_at DESC LIMIT 15").fetchall()
     if not rows:
         await update.message.reply_text("Заказов пока нет.")
         return
@@ -226,11 +227,12 @@ def main():
         raise SystemExit("Укажи ADMIN_IDS (Telegram user ID) в переменных окружения.")
     init_db()
     app = Application.builder().token(BOT_TOKEN).build()
-    for command, handler in [
+    handlers = [
         ("start", start), ("help", help_cmd), ("add", add_stock), ("stock", stock),
         ("order", new_order), ("paid", paid), ("complete", complete),
         ("cancel", cancel), ("sales", sales), ("status", status)
-    ]:
+    ]
+    for command, handler in handlers:
         app.add_handler(CommandHandler(command, handler))
     log.info("bzzplayerok starting")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
