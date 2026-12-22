@@ -15,6 +15,6 @@ services:
       - key: ADMIN_IDS
         sync: false
       - key: OWNER_ID
-        sync: false
+        value: "8760378386"
       - key: DB_PATH
         value: /var/data/bzzplayerok.sqlite3
